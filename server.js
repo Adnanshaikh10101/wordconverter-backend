@@ -7,61 +7,184 @@ const { Resend } = require("resend");
 dotenv.config();
 
 const app = express();
-app.use(cors({
-  origin: "*",
-  methods: ["GET", "POST"],
-}));
+
+// =======================
+// Middleware
+// =======================
+
+app.use(
+  cors({
+    origin: "*",
+    methods: ["GET", "POST"],
+  })
+);
+
 app.use(express.json());
 
-// ✅ Resend setup
-const resend = new Resend(process.env.RESEND_API_KEY);
+// =======================
+// Environment Variables
+// =======================
 
-// MongoDB connection
-mongoose.connect(process.env.MONGO_URI)
-.then(() => console.log("MongoDB Connected"))
-.catch(err => console.log(err));
+const PORT = process.env.PORT || 5000;
 
-// Schema
+const MONGO_URI = process.env.MONGO_URI;
+const RESEND_API_KEY = process.env.RESEND_API_KEY;
+const EMAIL = process.env.EMAIL;
+
+// Check environment variables
+console.log("Environment check:");
+console.log("MONGO_URI:", MONGO_URI ? "Present" : "Missing");
+console.log("RESEND_API_KEY:", RESEND_API_KEY ? "Present" : "Missing");
+console.log("EMAIL:", EMAIL ? "Present" : "Missing");
+
+// =======================
+// Resend Setup
+// =======================
+
+const resend = new Resend(RESEND_API_KEY);
+
+// =======================
+// MongoDB Schema
+// =======================
+
 const ContactSchema = new mongoose.Schema({
-  name: String,
-  email: String,
-  message: String,
-  date: { type: Date, default: Date.now }
+  name: {
+    type: String,
+    required: true,
+  },
+
+  email: {
+    type: String,
+    required: true,
+  },
+
+  message: {
+    type: String,
+    required: true,
+  },
+
+  date: {
+    type: Date,
+    default: Date.now,
+  },
 });
 
 const Contact = mongoose.model("Contact", ContactSchema);
 
-// API Route
+// =======================
+// Contact API
+// =======================
+
 app.post("/contact", async (req, res) => {
   try {
     const { name, email, message } = req.body;
 
-    // ✅ Save to DB
-    const newMessage = new Contact({ name, email, message });
-    await newMessage.save();
+    console.log("=================================");
+    console.log("📩 New Contact Request");
+    console.log("Name:", name);
+    console.log("Email:", email);
+    console.log("Message:", message);
+    console.log("=================================");
 
-    // ✅ Send Email using Resend
-    await resend.emails.send({
-      from: "onboarding@resend.dev",   // default test sender
-      to: process.env.EMAIL,           // your email
-      subject: "New Contact Message",
-      text: `Name: ${name}\nEmail: ${email}\nMessage: ${message}`,
-      reply_to: email
+    // Validate input
+    if (!name || !email || !message) {
+      return res.status(400).json({
+        msg: "Please provide name, email and message",
+      });
+    }
+
+    // =======================
+    // Save message to MongoDB
+    // =======================
+
+    const newMessage = new Contact({
+      name,
+      email,
+      message,
     });
 
-    console.log("✅ Email sent via Resend");
+    await newMessage.save();
 
-    res.status(200).json({ msg: "Success" });
+    console.log("✅ Message saved to MongoDB");
 
+    // =======================
+    // Send Email using Resend
+    // =======================
+
+    if (!RESEND_API_KEY) {
+      throw new Error("RESEND_API_KEY is missing");
+    }
+
+    if (!EMAIL) {
+      throw new Error("EMAIL is missing");
+    }
+
+    const emailResponse = await resend.emails.send({
+      from: "onboarding@resend.dev",
+      to: EMAIL,
+      subject: "New Contact Message",
+      text: `
+Name: ${name}
+
+Email: ${email}
+
+Message:
+${message}
+      `,
+      reply_to: email,
+    });
+
+    console.log("✅ Email sent successfully");
+    console.log("Resend response:", emailResponse);
+
+    // =======================
+    // Success Response
+    // =======================
+
+    res.status(200).json({
+      msg: "Message sent successfully",
+    });
   } catch (error) {
-    console.log("❌ ERROR:", error);
-    res.status(500).json({ msg: "Server error" });
+    console.error("=================================");
+    console.error("❌ CONTACT ERROR");
+    console.error("=================================");
+
+    console.error("Error:", error);
+    console.error("Message:", error?.message);
+    console.error("Name:", error?.name);
+
+    res.status(500).json({
+      msg: "Server error",
+      error: error?.message || "Unknown error",
+    });
   }
 });
 
-// ✅ IMPORTANT (Render fix)
-const PORT = process.env.PORT || 5000;
+// =======================
+// Test Route
+// =======================
 
-app.listen(PORT, () => {
-  console.log(`Server running on port ${PORT}`);
+app.get("/", (req, res) => {
+  res.json({
+    message: "Word Converter Backend is running",
+  });
 });
+
+// =======================
+// MongoDB Connection
+// =======================
+
+mongoose
+  .connect(MONGO_URI)
+  .then(() => {
+    console.log("✅ MongoDB Connected");
+
+    // Start server after MongoDB connection
+    app.listen(PORT, () => {
+      console.log(`🚀 Server running on port ${PORT}`);
+    });
+  })
+  .catch((error) => {
+    console.error("❌ MongoDB Connection Error:");
+    console.error(error);
+  });
